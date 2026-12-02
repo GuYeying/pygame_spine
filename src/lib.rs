@@ -114,3 +114,49 @@ pub fn load_with_atlas(
     render::bind_atlas(&mut data, &atlas);
     Ok((Arc::new(data), pages))
 }
+
+/// 单条渲染命令落到引擎 mesh 形态的结果（图集页 + 扁平顶点数组）
+///
+/// chine 的 `RenderCommand` 是「spine 世界坐标 + 三角索引 + 页索引 +
+/// 顶点色」；本结构把它翻成引擎 `draw_mesh` 直接可吃的扁平流。翻法
+/// （uv 不翻、矩阵在 xy 域烘）属于适配语义，收在这里，绑定层只做提交。
+#[derive(Debug, Clone)]
+pub struct SpineMesh {
+    /// 图集页索引（调用方据此取纹理）
+    pub page: usize,
+    /// 顶点位置 xy 扁平流（`[x0,y0,x1,y1,...]`；已施加定位变换）
+    pub positions: Vec<f32>,
+    /// uv 扁平流（chine 域 top-down 直传——与引擎纹理上传方向一致，
+    /// 零翻转）
+    pub uvs: Vec<f32>,
+    /// 三角索引
+    pub indices: Vec<u16>,
+    /// 顶点色（RGBA 0..1）
+    pub color: [f32; 4],
+}
+
+/// 渲染命令流 → 引擎 mesh 列表
+///
+/// `transform` 在 xy 域施加（spine 世界坐标是仿射 2D；z 恒 0）。变换
+/// 施加在**位置**上、不动 uv/索引——与 pygamest 历史行为逐位一致。
+pub fn mesh_commands(cmds: &[RenderCommand], transform: Option<glam::Mat4>) -> Vec<SpineMesh> {
+    cmds.iter()
+        .map(|c| {
+            let mut positions: Vec<f32> = c.positions.iter().flat_map(|p| [p.x, p.y]).collect();
+            if let Some(m) = transform {
+                for p in positions.chunks_exact_mut(2) {
+                    let v = m * glam::Vec4::new(p[0], p[1], 0.0, 1.0);
+                    p[0] = v.x;
+                    p[1] = v.y;
+                }
+            }
+            SpineMesh {
+                page: c.page,
+                positions,
+                uvs: c.uvs.clone(),
+                indices: c.triangles.clone(),
+                color: [c.color.r, c.color.g, c.color.b, c.color.a],
+            }
+        })
+        .collect()
+}
